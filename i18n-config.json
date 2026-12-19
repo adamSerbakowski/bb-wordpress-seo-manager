@@ -1,0 +1,20 @@
+{
+  "admin-config": {
+    "seo-meta-post": {
+      "pages": { "post.php": "", "post-new.php": "" },
+      "forms": {
+        "post": {
+          "fields": { "seo_meta_title": {}, "seo_meta_description": {} }
+        }
+      }
+    },
+    "seo-meta-settings": {
+      "pages": { "options-general.php": "page=seo-meta" },
+      "forms": {
+        "seo-meta-settings": {
+          "fields": { "seo-meta-title_suffix": {}, "seo-meta-title_templates": {}, "seo-meta-home_title": {}, "seo-meta-home_description": {}, "seo-meta-org_name": {} }
+        }
+      }
+    }
+  }
+}
