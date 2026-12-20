@@ -17,16 +17,22 @@ one with the admin screens, no dependencies, no build step, nothing loaded on th
   and alt, `article:published_time` / `modified_time`) and `twitter:card`.
   Image: the image fields you list (attachment ID or URL), then the featured image, the first image in the content,
   the default image from the settings.
-- JSON-LD `@graph`: Organization or a LocalBusiness type (name, logo, phone, e-mail, address, opening hours, profiles),
+- JSON-LD `@graph`: Organization or a LocalBusiness type (name, logo, phone, e-mail, address, opening hours, profiles,
+  coordinates, map link, area served as places and a radius around the coordinates, services as offers),
   WebSite, WebPage and, for posts, Article. Extend it with the `seo_meta_graph` filter.
 - `noindex` on search results and 404 pages.
-- Core sitemap (`/wp-sitemap.xml`) without user archives and, optionally, without category / tag archives.
+- Core sitemap (`/wp-sitemap.xml`) without user archives and, optionally, without category / tag archives. With
+  qTranslate-XT it also lists every page in the other languages (`/en/…`); the core sitemap only has the default one.
+  `/sitemap_index.xml` (the Yoast SEO address, which search engines may still have) redirects to it.
+- IndexNow (optional): Bing, Yandex and the other IndexNow search engines learn about a published or updated post
+  right away. The key is generated on first use and served at `/<key>.txt`. Requests are sent only on a public site
+  (`blog_public`) with the `production` environment type, never from WP-CLI (migrations, imports).
 
 ## Editing
 
 - **Settings → SEO Manager**: separator, title suffix, title templates, front page title and description, default share
   image, which custom fields hold the description and the image, whether category archives go to the sitemap,
-  organization data (including opening hours).
+  organization data (including opening hours, location, area served and services), IndexNow.
 - **SEO box** on every post, page and public custom post type: title and description with a character counter.
   Empty = automatic.
 
