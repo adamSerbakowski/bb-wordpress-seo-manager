@@ -195,7 +195,9 @@ function seo_meta_context(): array
         return $context;
     }
     $s = seo_meta_settings();
-    $post = is_singular() ? get_queried_object() : null;
+    // The posts page (Settings → Reading) is a page too: its manual title and description apply to the post list.
+    $posts_page = is_home() && !is_front_page() ? get_post((int) get_option('page_for_posts')) : null;
+    $post = is_singular() ? get_queried_object() : $posts_page;
     $manual_title = $post ? seo_meta_manual($post->ID, SEO_META_TITLE_KEY) : '';
     $post_title = $post ? seo_meta_plain(get_the_title($post), 200) : '';
     $template = $post && $manual_title === '' ? seo_meta_title_template($post, $s) : '';
