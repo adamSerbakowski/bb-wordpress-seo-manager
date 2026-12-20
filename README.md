@@ -30,7 +30,10 @@ one with the admin screens, no dependencies, no build step, nothing loaded on th
   `{number:name}` becomes a number. Extend the graph with the `seo_meta_graph` filter.
 - `noindex` on search results and 404 pages.
 - Core sitemap (`/wp-sitemap.xml`) without user archives and, optionally, without category / tag archives. With
-  qTranslate-XT it also lists every page in the other languages (`/en/…`); the core sitemap only has the default one.
+  qTranslate-XT it also lists the pages in the other languages (`/en/…`); the core sitemap only has the default one.
+  A language version is listed only when the post has text in that language (content or custom fields; a translated
+  title or SEO description alone does not count, since such a page shows the default-language text). Posts with no text
+  of their own (built by the theme template) and archives are listed in every language. IndexNow follows the same rule.
   `/sitemap_index.xml` (the Yoast SEO address, which search engines may still have) redirects to it.
 - IndexNow (optional): Bing, Yandex and the other IndexNow search engines learn about a published or updated post
   right away. The key is generated on first use and served at `/<key>.txt`. Requests are sent only on a public site
@@ -56,6 +59,9 @@ plugin outputs the texts as stored, so a single-language site needs nothing extr
 - `seo_meta_context` (array): everything computed for the current view (title, description, url, image, type).
 - `seo_meta_graph` (array, context): the JSON-LD nodes.
 - `seo_meta_translate` (string): text before output.
+- `seo_meta_post_has_language` (bool, post ID, language): whether the language version goes to the sitemap and IndexNow.
+- `seo_meta_language_ignored_fields` (array): custom fields that do not count as the post's text (default:
+  `meta-description`, `meta-keywords`).
 
 Does not output anything while Yoast SEO is active (an admin notice says so).
 

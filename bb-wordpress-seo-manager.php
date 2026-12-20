@@ -3,7 +3,7 @@
  * Plugin Name: BB WordPress SEO Manager
  * Plugin URI: https://github.com/adamSerbakowski/bb-wordpress-seo-manager
  * Description: Lightweight SEO meta: title, description, canonical, Open Graph, Twitter card and JSON-LD (Organization / LocalBusiness with location, area served and services, WebSite, WebPage, Article), filled automatically from the content and fields you choose, with a manual title and description per post or page, description and structured data templates built from custom fields. Cleans up the core sitemap (with language versions for qTranslate-XT) and notifies search engines through IndexNow. Settings: Settings → SEO Manager.
- * Version: 1.2.0
+ * Version: 1.3.0
  * Requires PHP: 7.4
  * Author: Adam Serbakowski
  * Author URI: https://github.com/adamSerbakowski
@@ -495,7 +495,7 @@ add_action('template_redirect', function (): void {
 });
 
 // qTranslate-XT: the core sitemap lists posts in the default language only. This provider adds the same posts, pages
-// and archives in the other languages (/en/…), so every language version is listed.
+// and archives in the other languages (/en/…), when they are translated (seo_meta_post_has_language).
 add_action('wp_sitemaps_init', function (WP_Sitemaps $sitemaps): void {
     if (function_exists('qtranxf_convertURL') && count(seo_meta_other_languages()) > 0) {
         $sitemaps->registry->add_provider('languages', new SEO_Meta_Sitemap_Languages($sitemaps->registry));
@@ -506,6 +506,42 @@ function seo_meta_other_languages(): array
 {
     global $q_config;
     return array_values(array_diff((array) ($q_config['enabled_languages'] ?? []), [$q_config['default_language'] ?? '']));
+}
+
+// A language version goes to the sitemap and IndexNow only when the post has text in that language: in the content or
+// in custom fields (e.g. ACF sections). A translated title or SEO description alone is not enough: such a page shows the
+// default-language text at /en/…, a duplicate. A post with no text of its own (empty content, no text fields) is drawn
+// by the theme template, which translates itself, so it is kept, like addresses that are not posts (archives).
+function seo_meta_post_has_language(int $post_id, string $lang): bool
+{
+    global $wpdb;
+    $tags = ["[:$lang]", "<!--:$lang-->", "{:$lang}"];
+    $content = (string) $wpdb->get_var($wpdb->prepare("SELECT post_content FROM $wpdb->posts WHERE ID = %d", $post_id));
+    $has = array_filter($tags, fn($tag) => str_contains($content, $tag)) !== [];
+    if (!$has) {
+        $fields = seo_meta_text_fields($post_id);
+        $has = array_filter($fields, fn($value) => array_filter($tags, fn($tag) => str_contains($value, $tag)) !== []) !== []
+            || (trim($content) === '' && $fields === []);
+    }
+    return (bool) apply_filters('seo_meta_post_has_language', $has, $post_id, $lang);
+}
+
+// The post's own text in custom fields: public meta with letters, without SEO fields (filter seo_meta_language_ignored_fields).
+function seo_meta_text_fields(int $post_id): array
+{
+    global $wpdb;
+    $ignored = (array) apply_filters('seo_meta_language_ignored_fields', ['meta-description', 'meta-keywords']);
+    $values = $wpdb->get_results($wpdb->prepare("SELECT meta_key, meta_value FROM $wpdb->postmeta WHERE post_id = %d
+        AND meta_key NOT LIKE %s", $post_id, $wpdb->esc_like('_') . '%'));
+    $text = array_filter($values, fn($row) => !in_array($row->meta_key, $ignored, true) && !is_serialized($row->meta_value)
+        && preg_match('/\p{L}{3}/u', wp_strip_all_tags($row->meta_value)));
+    return array_column($text, 'meta_value');
+}
+
+function seo_meta_url_has_language(string $url, string $lang): bool
+{
+    $post_id = url_to_postid($url);
+    return $post_id ? seo_meta_post_has_language($post_id, $lang) : true;
 }
 
 if (class_exists('WP_Sitemaps_Provider')) {
@@ -539,8 +575,8 @@ if (class_exists('WP_Sitemaps_Provider')) {
             if (!$provider || !in_array($lang, seo_meta_other_languages(), true)) {
                 return [];
             }
-            return array_map(fn($entry) => ['loc' => qtranxf_convertURL($entry['loc'], $lang, false, true)] + $entry,
-                $provider->get_url_list($page_num, $subtype));
+            $entries = array_filter($provider->get_url_list($page_num, $subtype), fn($entry) => seo_meta_url_has_language($entry['loc'], $lang));
+            return array_values(array_map(fn($entry) => ['loc' => qtranxf_convertURL($entry['loc'], $lang, false, true)] + $entry, $entries));
         }
 
         public function get_max_num_pages($object_subtype = ''): int
@@ -608,7 +644,9 @@ add_action('transition_post_status', function (string $new, string $old, WP_Post
     $url = get_permalink($post);
     $urls = [$url];
     foreach (function_exists('qtranxf_convertURL') ? seo_meta_other_languages() : [] as $lang) {
-        $urls[] = qtranxf_convertURL($url, $lang, false, true);
+        if (seo_meta_post_has_language($post->ID, $lang)) {
+            $urls[] = qtranxf_convertURL($url, $lang, false, true);
+        }
     }
     seo_meta_indexnow_queue($urls);
 }, 10, 3);
