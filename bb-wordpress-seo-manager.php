@@ -2,8 +2,8 @@
 /**
  * Plugin Name: BB WordPress SEO Manager
  * Plugin URI: https://github.com/adamSerbakowski/bb-wordpress-seo-manager
- * Description: Lightweight SEO meta: title, description, canonical, Open Graph, Twitter card and JSON-LD (Organization / LocalBusiness with location, area served and services, WebSite, WebPage, Article), filled automatically from the content and fields you choose, with a manual title and description per post or page. Cleans up the core sitemap (with language versions for qTranslate-XT) and notifies search engines through IndexNow. Settings: Settings → SEO Manager.
- * Version: 1.1.0
+ * Description: Lightweight SEO meta: title, description, canonical, Open Graph, Twitter card and JSON-LD (Organization / LocalBusiness with location, area served and services, WebSite, WebPage, Article), filled automatically from the content and fields you choose, with a manual title and description per post or page, description and structured data templates built from custom fields. Cleans up the core sitemap (with language versions for qTranslate-XT) and notifies search engines through IndexNow. Settings: Settings → SEO Manager.
+ * Version: 1.2.0
  * Requires PHP: 7.4
  * Author: Adam Serbakowski
  * Author URI: https://github.com/adamSerbakowski
@@ -31,6 +31,8 @@ function seo_meta_settings(): array
         'separator' => '–',
         'title_suffix' => '',       // after the page title; empty = site name
         'title_templates' => '',    // per category / post type, one per line: category: news, events = {title} – {site}
+        'description_templates' => '', // per category / post type: selector = text with {title}, {field:name}…
+        'schema_templates' => '',   // per category / post type: selector = JSON (one line), added as "about" of the page
         'home_title' => '',         // front page <title>; empty = site name and tagline
         'home_description' => '',
         'default_image' => '',      // og:image when the page has none (URL)
@@ -126,6 +128,13 @@ function seo_meta_post_description(WP_Post $post, array $s): string
     if ($manual !== '') {
         return seo_meta_plain($manual, 300);
     }
+    $title = seo_meta_plain(get_the_title($post), 200);
+    foreach (seo_meta_templates($s['description_templates'], $post) as $template) {
+        $text = seo_meta_fill(seo_meta_render_title($template, $title, $s), $post);
+        if ($text !== null && ($text = seo_meta_plain($text, 300)) !== '') {
+            return $text;
+        }
+    }
     $sources = [has_excerpt($post) ? $post->post_excerpt : ''];
     foreach (seo_meta_fields($s['description_fields']) as $field) {
         $sources[] = (string) get_post_meta($post->ID, $field, true);
@@ -166,31 +175,98 @@ function seo_meta_canonical_url(): string
     return is_post_type_archive() ? (string) get_post_type_archive_link(get_query_var('post_type')) : '';
 }
 
-// Title template for a post: the first line of the title_templates setting whose selector matches
-// (category: slug, slug … or post_type: type, type …).
-function seo_meta_title_template(WP_Post $post, array $s): string
+// Templates for a post from a setting with one "selector = template" per line, in order: the lines whose selector
+// matches (category: slug, slug … or post_type: type, type …), translated; lines empty in the current language are left out.
+function seo_meta_templates(string $setting, WP_Post $post): array
 {
-    foreach (seo_meta_lines($s['title_templates']) as $line) {
+    $templates = [];
+    foreach (seo_meta_lines($setting) as $line) {
         [$selector, $template] = array_map('trim', explode('=', $line, 2)) + [1 => ''];
         [$kind, $values] = array_map('trim', explode(':', $selector, 2)) + [1 => ''];
         $values = seo_meta_fields($values);
         $match = $kind === 'category' ? has_category($values, $post) : ($kind === 'post_type' && in_array($post->post_type, $values, true));
-        if ($match && $template !== '') {
-            return seo_meta_translate($template);
+        if ($match && ($template = seo_meta_translate($template)) !== '') {
+            $templates[] = $template;
         }
     }
-    return '';
+    return $templates;
+}
+
+function seo_meta_title_template(WP_Post $post, array $s): string
+{
+    return seo_meta_templates($s['title_templates'], $post)[0] ?? '';
+}
+
+// Custom fields in a template: {field:name} (text), {number:name} (first number, e.g. "326,0 KM" → 326.0),
+// {field:name|KM=hp} (word replaced), {field:name?} (optional). An empty required field gives null: the template is
+// skipped and the next matching one is tried; an empty optional one gives "".
+function seo_meta_fill(string $template, WP_Post $post): ?string
+{
+    $missing = false;
+    $text = preg_replace_callback('/\{(field|number):([^}|?]+)((?:\|[^}|?=]+=[^}|?]*)*)(\??)\}/', function (array $m) use ($post, &$missing): string {
+        $value = seo_meta_plain((string) get_post_meta($post->ID, trim($m[2]), true), 500);
+        if ($m[1] === 'number') {
+            $value = preg_match('/\d+(?:[.,]\d+)?/', $value, $n) ? (string) (float) str_replace(',', '.', $n[0]) : '';
+        }
+        foreach (array_filter(explode('|', $m[3])) as $replace) {
+            [$from, $to] = explode('=', $replace, 2);
+            $value = preg_replace('/\b' . preg_quote($from, '/') . '\b/u', $to, $value);
+        }
+        $missing = $missing || ($value === '' && $m[4] !== '?');
+        return $value;
+    }, $template);
+    return $missing ? null : trim(preg_replace('/\s+/u', ' ', $text));
+}
+
+// Structured data from the schema_templates setting: the first matching JSON template whose required fields are all
+// filled. Every string is translated and filled; a string that is exactly {number:…} becomes a number; an empty
+// optional value removes its property.
+function seo_meta_schema_about(WP_Post $post, array $s): ?array
+{
+    foreach (seo_meta_templates($s['schema_templates'], $post) as $template) {
+        $data = json_decode($template, true);
+        if (is_array($data) && ($data = seo_meta_fill_json($data, $post, seo_meta_plain(get_the_title($post), 200))) !== null) {
+            return $data;
+        }
+    }
+    return null;
+}
+
+function seo_meta_fill_json(array $data, WP_Post $post, string $title): ?array
+{
+    $list = $data === [] || array_keys($data) === range(0, count($data) - 1);
+    foreach ($data as $key => $value) {
+        if (is_array($value)) {
+            $value = seo_meta_fill_json($value, $post, $title);
+        } elseif (is_string($value)) {
+            $number = preg_match('/^\{number:[^}]+\}$/', $value);
+            $value = seo_meta_fill(seo_meta_render_title(seo_meta_translate($value), $title, seo_meta_settings()), $post);
+            $value = $number && $value !== null && $value !== '' ? (float) $value : $value;
+        }
+        if ($value === null) {
+            return null;
+        }
+        if ($value === '' || $value === []) {
+            unset($data[$key]);
+        } else {
+            $data[$key] = $value;
+        }
+    }
+    return $list ? array_values($data) : $data;
 }
 
 // {title} and {site} in a template. Text before {title} that the title already contains is not repeated
 // ("Chiptuning {title}" + "Chiptuning BMW 3" = "Chiptuning BMW 3").
 function seo_meta_render_title(string $template, string $title, array $s): string
 {
-    [$before, $after] = explode('{title}', $template, 2) + [1 => ''];
+    $site = seo_meta_translate($s['title_suffix']) ?: seo_meta_translate(get_bloginfo('name'));
+    if (strpos($template, '{title}') === false) {
+        return trim(str_replace('{site}', $site, $template));
+    }
+    [$before, $after] = explode('{title}', $template, 2);
     if (trim($before) !== '' && mb_stripos($title, trim($before)) !== false) {
         $before = '';
     }
-    $site = seo_meta_translate($s['title_suffix']) ?: seo_meta_translate(get_bloginfo('name'));
     return trim(preg_replace('/\s+/u', ' ', str_replace('{site}', $site, $before . $title . $after)));
 }
 
@@ -339,6 +415,7 @@ function seo_meta_graph(array $c): array
     if ($c['url'] === '') {
         return apply_filters('seo_meta_graph', $graph, $c);
     }
+    $about = $c['post'] ? seo_meta_schema_about($c['post'], $s) : null;  // what the post is about (schema_templates)
     $page = array_filter([
         '@type' => 'WebPage',
         '@id' => $c['url'] . '#webpage',
@@ -348,7 +425,7 @@ function seo_meta_graph(array $c): array
         'isPartOf' => ['@id' => $root . '#website'],
         'inLanguage' => $lang,
         'primaryImageOfPage' => $c['image'] ? ['@type' => 'ImageObject', 'url' => $c['image'][0]] : null,
-        'about' => is_front_page() && $org ? ['@id' => $org['@id']] : null,
+        'about' => is_front_page() && $org ? ['@id' => $org['@id']] : ($c['type'] !== 'article' ? $about : null),
     ]);
     $graph[] = $page;
     if ($c['type'] === 'article') {
@@ -363,6 +440,7 @@ function seo_meta_graph(array $c): array
             'author' => $org ? ['@id' => $org['@id']] : null,
             'publisher' => $org ? ['@id' => $org['@id']] : null,
             'mainEntityOfPage' => ['@id' => $page['@id']],
+            'about' => $about,
             'inLanguage' => $lang,
         ]);
     }

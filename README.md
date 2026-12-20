@@ -11,6 +11,11 @@ one with the admin screens, no dependencies, no build step, nothing loaded on th
 - `meta description`: manual description, otherwise the first non-empty of: excerpt, the custom fields you list
   (e.g. ACF `opis`), the content, cut to 155 characters on a word boundary. Custom fields are read with
   `get_post_meta()`, so ACF is not required (ACF fields work because ACF stores them as post meta).
+- Description templates (optional): per category or post type, built from custom fields, e.g. an English description
+  from the numbers of a project: `category: projects = [:en]Chiptuning {title}: power {number:hp-before} → {number:hp-after} hp.[:]`.
+  Placeholders: `{title}`, `{site}`, `{field:name}`, `{number:name}` (first number in the field), `{field:name|KM=hp}`
+  (word replaced), `{field:name?}` (optional). A line with an empty required field is skipped and the next matching one
+  is tried. A language left empty in the template uses the automatic description.
 - `link rel="canonical"`: always the URL of the current view (language-aware with qTranslate-XT, pagination included).
   Replaces the core canonical.
 - Open Graph (`og:title`, `og:description`, `og:url`, `og:type`, `og:locale`, `og:site_name`, `og:image` with size
@@ -19,7 +24,10 @@ one with the admin screens, no dependencies, no build step, nothing loaded on th
   the default image from the settings.
 - JSON-LD `@graph`: Organization or a LocalBusiness type (name, logo, phone, e-mail, address, opening hours, profiles,
   coordinates, map link, area served as places and a radius around the coordinates, services as offers),
-  WebSite, WebPage and, for posts, Article. Extend it with the `seo_meta_graph` filter.
+  WebSite, WebPage and, for posts, Article. Structured data templates add what a post is about (`about`: a product,
+  a car, an event…) as JSON with the same placeholders, one template per line:
+  `category: projects = {"@type":"Car","name":"{title}","model":"{field:model?}"}`; a value that is exactly
+  `{number:name}` becomes a number. Extend the graph with the `seo_meta_graph` filter.
 - `noindex` on search results and 404 pages.
 - Core sitemap (`/wp-sitemap.xml`) without user archives and, optionally, without category / tag archives. With
   qTranslate-XT it also lists every page in the other languages (`/en/…`); the core sitemap only has the default one.
