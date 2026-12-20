@@ -16,6 +16,7 @@ const SEO_META_SETTINGS_FIELDS = [
     'description_fields' => ['Description fields', 'text', 'Custom fields (e.g. ACF) used for the automatic description, comma-separated. Order: manual description, excerpt, these fields, content.'],
     'image_fields' => ['Image fields', 'text', 'Custom fields with an image (attachment ID or URL), comma-separated. Order: these fields, featured image, first image in the content, default image.'],
     'sitemap_taxonomies' => ['Category and tag archives in the sitemap', 'checkbox', 'Turn off when these archives only repeat other pages (e.g. a page that lists the same posts).'],
+    'indexnow' => ['IndexNow', 'checkbox', 'Tell Bing, Yandex and other IndexNow search engines about every published or updated post right away (Bing also feeds ChatGPT and Copilot search). Only on a public site with the production environment type, never from WP-CLI.'],
     'org_type' => ['Schema type', 'text', 'Organization, or a LocalBusiness type from schema.org (e.g. AutoRepair, Store, Restaurant).'],
     'org_name' => ['Name', 'text', 'Empty = no organization in the structured data.'],
     'org_logo' => ['Logo (URL)', 'url', ''],
@@ -26,7 +27,12 @@ const SEO_META_SETTINGS_FIELDS = [
     'org_postal' => ['Postal code', 'text', ''],
     'org_country' => ['Country', 'text', 'Two-letter code, e.g. PL.'],
     'org_hours' => ['Opening hours', 'textarea', 'One per line in schema.org format, e.g. Mo-Fr 09:00-17:00.'],
-    'org_same_as' => ['Profiles', 'textarea', 'Facebook, Instagram, YouTube…: one URL per line.'],
+    'org_same_as' => ['Profiles', 'textarea', 'Facebook, Instagram, YouTube, Google Business Profile…: one URL per line.'],
+    'org_geo' => ['Coordinates', 'text', 'Latitude, longitude, e.g. <code>53.35396, 14.57361</code> (in Google Maps: right-click the place).'],
+    'org_map' => ['Map (URL)', 'url', 'Link to the place on a map, e.g. <code>https://maps.google.com/?cid=…</code>.'],
+    'org_area' => ['Area served', 'textarea', 'Places, one per line, e.g. a city or a region.'],
+    'org_area_radius' => ['Area served: radius (km)', 'text', 'Circle around the coordinates, e.g. 150. Empty = no circle.'],
+    'org_services' => ['Services', 'textarea', 'One per line: <code>name</code> or <code>name | URL</code> (page that describes it).'],
 ];
 
 add_action('admin_init', function (): void {
@@ -90,7 +96,11 @@ function seo_meta_settings_page(): void
     }
     echo '</table>';
     submit_button();
-    echo '<p>Sitemap: <a href="' . esc_url(home_url('/wp-sitemap.xml')) . '">' . esc_html(home_url('/wp-sitemap.xml')) . '</a></p></form></div>';
+    echo '<p>Sitemap: <a href="' . esc_url(home_url('/wp-sitemap.xml')) . '">' . esc_html(home_url('/wp-sitemap.xml')) . '</a></p>';
+    if ($s['indexnow']) {
+        echo '<p>IndexNow key: <a href="' . esc_url(seo_meta_indexnow_key_url()) . '">' . esc_html(seo_meta_indexnow_key_url()) . '</a></p>';
+    }
+    echo '</form></div>';
 }
 
 // The "SEO" box on every public post type.

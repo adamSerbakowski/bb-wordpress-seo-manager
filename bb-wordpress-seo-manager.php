@@ -2,8 +2,8 @@
 /**
  * Plugin Name: BB WordPress SEO Manager
  * Plugin URI: https://github.com/adamSerbakowski/bb-wordpress-seo-manager
- * Description: Lightweight SEO meta: title, description, canonical, Open Graph, Twitter card and JSON-LD (Organization / LocalBusiness, WebSite, WebPage, Article), filled automatically from the content and fields you choose, with a manual title and description per post or page. Cleans up the core sitemap. Settings: Settings → SEO Manager.
- * Version: 1.0.0
+ * Description: Lightweight SEO meta: title, description, canonical, Open Graph, Twitter card and JSON-LD (Organization / LocalBusiness with location, area served and services, WebSite, WebPage, Article), filled automatically from the content and fields you choose, with a manual title and description per post or page. Cleans up the core sitemap (with language versions for qTranslate-XT) and notifies search engines through IndexNow. Settings: Settings → SEO Manager.
+ * Version: 1.1.0
  * Requires PHP: 7.4
  * Author: Adam Serbakowski
  * Author URI: https://github.com/adamSerbakowski
@@ -20,6 +20,7 @@ if (!defined('ABSPATH')) {
 const SEO_META_TITLE_KEY = '_seo_meta_title';
 const SEO_META_DESCRIPTION_KEY = '_seo_meta_description';
 const SEO_META_DESCRIPTION_LENGTH = 155;
+const SEO_META_INDEXNOW_ENDPOINT = 'https://api.indexnow.org/indexnow';
 
 require __DIR__ . '/admin.php';
 
@@ -36,6 +37,7 @@ function seo_meta_settings(): array
         'description_fields' => '', // custom fields with a description, comma-separated (e.g. ACF: opis)
         'image_fields' => '',       // custom fields with an image (attachment ID or URL), comma-separated
         'sitemap_taxonomies' => '1', // category / tag archives in the sitemap
+        'indexnow' => '0',          // notify IndexNow search engines (Bing, Yandex…) about published posts
         'org_type' => 'Organization', // schema.org type: Organization or a LocalBusiness subtype (AutoRepair, Store…)
         'org_name' => '',
         'org_logo' => '',
@@ -47,6 +49,11 @@ function seo_meta_settings(): array
         'org_country' => '',
         'org_hours' => '',          // opening hours, schema.org format, e.g. Mo-Fr 09:00-17:00 (one per line)
         'org_same_as' => '',        // profiles (Facebook, Instagram…), one URL per line
+        'org_geo' => '',            // latitude, longitude
+        'org_map' => '',            // link to the place on a map
+        'org_area' => '',           // area served: places, one per line
+        'org_area_radius' => '',    // area served: km around org_geo
+        'org_services' => '',       // one per line: name | URL (URL optional)
     ]);
 }
 
@@ -316,6 +323,10 @@ function seo_meta_graph(array $c): array
             'addressLocality' => $s['org_city'], 'postalCode' => $s['org_postal'], 'addressCountry' => $s['org_country']]) : null,
         'openingHours' => seo_meta_lines($s['org_hours']) ?: null,
         'sameAs' => seo_meta_lines($s['org_same_as']) ?: null,
+        'geo' => seo_meta_geo($s),
+        'hasMap' => $s['org_map'] ?: null,
+        'areaServed' => seo_meta_area_served($s) ?: null,
+        'makesOffer' => seo_meta_offers($s) ?: null,
     ]);
     $graph = array_filter([$org, array_filter([
         '@type' => 'WebSite',
@@ -358,9 +369,192 @@ function seo_meta_graph(array $c): array
     return apply_filters('seo_meta_graph', array_values($graph), $c);
 }
 
+// GeoCoordinates from the "latitude, longitude" setting.
+function seo_meta_geo(array $s): ?array
+{
+    if (!preg_match('/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/', $s['org_geo'], $m)) {
+        return null;
+    }
+    return ['@type' => 'GeoCoordinates', 'latitude' => (float) $m[1], 'longitude' => (float) $m[2]];
+}
+
+// Area served: the listed places and a circle around the coordinates.
+function seo_meta_area_served(array $s): array
+{
+    $area = array_map('seo_meta_translate', seo_meta_lines($s['org_area']));
+    $geo = seo_meta_geo($s);
+    if ($geo && (float) $s['org_area_radius'] > 0) {
+        $area[] = ['@type' => 'GeoCircle', 'geoMidpoint' => $geo, 'geoRadius' => (int) round((float) $s['org_area_radius'] * 1000)];
+    }
+    return array_values(array_filter($area));
+}
+
+// Services as offers of the organization ("name | URL" per line).
+function seo_meta_offers(array $s): array
+{
+    $offers = [];
+    foreach (seo_meta_lines(seo_meta_translate($s['org_services'])) as $line) {
+        [$name, $url] = array_map('trim', explode('|', $line, 2)) + [1 => ''];
+        $url = $url !== '' && function_exists('qtranxf_convertURL') ? qtranxf_convertURL(home_url($url), qtranxf_getLanguage()) : ($url !== '' ? home_url($url) : '');
+        $offers[] = ['@type' => 'Offer', 'itemOffered' => array_filter(['@type' => 'Service', 'name' => $name, 'url' => $url ?: null])];
+    }
+    return $offers;
+}
+
 // Core sitemap (wp-sitemap.xml): no user archives (they reveal login names and are not content), and no category / tag
 // archives when they only repeat other pages.
 add_filter('wp_sitemaps_add_provider', function ($provider, string $name) {
     $off = $name === 'users' || ($name === 'taxonomies' && !seo_meta_settings()['sitemap_taxonomies']);
     return $off ? false : $provider;
 }, 10, 2);
+
+// The address of the Yoast SEO sitemap, which search engines may still have, leads to the core sitemap.
+add_action('template_redirect', function (): void {
+    if (seo_meta_enabled() && is_404() && preg_match('#/sitemap_index\.xml$#', strtok($_SERVER['REQUEST_URI'] ?? '', '?'))) {
+        wp_safe_redirect(home_url('/wp-sitemap.xml'), 301);
+        exit;
+    }
+});
+
+// qTranslate-XT: the core sitemap lists posts in the default language only. This provider adds the same posts, pages
+// and archives in the other languages (/en/…), so every language version is listed.
+add_action('wp_sitemaps_init', function (WP_Sitemaps $sitemaps): void {
+    if (function_exists('qtranxf_convertURL') && count(seo_meta_other_languages()) > 0) {
+        $sitemaps->registry->add_provider('languages', new SEO_Meta_Sitemap_Languages($sitemaps->registry));
+    }
+});
+
+function seo_meta_other_languages(): array
+{
+    global $q_config;
+    return array_values(array_diff((array) ($q_config['enabled_languages'] ?? []), [$q_config['default_language'] ?? '']));
+}
+
+if (class_exists('WP_Sitemaps_Provider')) {
+    class SEO_Meta_Sitemap_Languages extends WP_Sitemaps_Provider
+    {
+        private WP_Sitemaps_Registry $registry;
+
+        public function __construct(WP_Sitemaps_Registry $registry)
+        {
+            $this->name = 'languages';
+            $this->object_type = 'languages';
+            $this->registry = $registry;
+        }
+
+        // One sitemap per language and provider subtype page: languages-en-posts-post-1 etc.
+        public function get_object_subtypes(): array
+        {
+            $subtypes = [];
+            foreach (seo_meta_other_languages() as $lang) {
+                foreach ($this->sources() as $key => [$provider, $subtype]) {
+                    $subtypes["$lang-$key"] = (object) ['name' => "$lang-$key"];
+                }
+            }
+            return $subtypes;
+        }
+
+        public function get_url_list($page_num, $object_subtype = ''): array
+        {
+            [$lang, $key] = explode('-', $object_subtype, 2) + [1 => ''];
+            [$provider, $subtype] = $this->sources()[$key] ?? [null, ''];
+            if (!$provider || !in_array($lang, seo_meta_other_languages(), true)) {
+                return [];
+            }
+            return array_map(fn($entry) => ['loc' => qtranxf_convertURL($entry['loc'], $lang, false, true)] + $entry,
+                $provider->get_url_list($page_num, $subtype));
+        }
+
+        public function get_max_num_pages($object_subtype = ''): int
+        {
+            [, $key] = explode('-', $object_subtype, 2) + [1 => ''];
+            [$provider, $subtype] = $this->sources()[$key] ?? [null, ''];
+            return $provider ? $provider->get_max_num_pages($subtype) : 0;
+        }
+
+        // The other providers' subtypes: "posts-page" => [provider, "page"].
+        private function sources(): array
+        {
+            $sources = [];
+            foreach ($this->registry->get_providers() as $name => $provider) {
+                if ($provider === $this) {
+                    continue;
+                }
+                foreach (array_keys($provider->get_object_subtypes() ?: ['' => null]) as $subtype) {
+                    $sources[$subtype === '' ? $name : "$name-$subtype"] = [$provider, $subtype];
+                }
+            }
+            return $sources;
+        }
+    }
+}
+
+// IndexNow: the key is served at /<key>.txt; published and updated posts are sent in one request per page load.
+function seo_meta_indexnow_key(): string
+{
+    $key = (string) get_option('seo_meta_indexnow_key');
+    if ($key === '') {
+        $key = bin2hex(random_bytes(16));
+        update_option('seo_meta_indexnow_key', $key, false);
+    }
+    return $key;
+}
+
+function seo_meta_indexnow_key_url(): string
+{
+    return home_url('/' . seo_meta_indexnow_key() . '.txt');
+}
+
+function seo_meta_indexnow_active(): bool
+{
+    return seo_meta_settings()['indexnow'] === '1' && get_option('blog_public') && wp_get_environment_type() === 'production'
+        && !(defined('WP_CLI') && WP_CLI);
+}
+
+add_action('init', function (): void {
+    if (seo_meta_settings()['indexnow'] !== '1') {
+        return;
+    }
+    $path = strtok($_SERVER['REQUEST_URI'] ?? '', '?');
+    if ($path === wp_parse_url(seo_meta_indexnow_key_url(), PHP_URL_PATH)) {
+        header('Content-Type: text/plain; charset=utf-8');
+        echo seo_meta_indexnow_key();
+        exit;
+    }
+}, 1);
+
+add_action('transition_post_status', function (string $new, string $old, WP_Post $post): void {
+    if ($new !== 'publish' || !is_post_type_viewable($post->post_type) || !seo_meta_indexnow_active()) {
+        return;
+    }
+    $url = get_permalink($post);
+    $urls = [$url];
+    foreach (function_exists('qtranxf_convertURL') ? seo_meta_other_languages() : [] as $lang) {
+        $urls[] = qtranxf_convertURL($url, $lang, false, true);
+    }
+    seo_meta_indexnow_queue($urls);
+}, 10, 3);
+
+function seo_meta_indexnow_queue(array $urls = []): array
+{
+    static $queue = [];
+    if ($urls && !$queue) {
+        add_action('shutdown', 'seo_meta_indexnow_send');
+    }
+    return $queue = array_values(array_unique(array_merge($queue, $urls)));
+}
+
+function seo_meta_indexnow_send(): void
+{
+    wp_remote_post(SEO_META_INDEXNOW_ENDPOINT, [
+        'blocking' => false,
+        'timeout' => 3,
+        'headers' => ['Content-Type' => 'application/json; charset=utf-8'],
+        'body' => wp_json_encode([
+            'host' => wp_parse_url(home_url(), PHP_URL_HOST),
+            'key' => seo_meta_indexnow_key(),
+            'keyLocation' => seo_meta_indexnow_key_url(),
+            'urlList' => seo_meta_indexnow_queue(),
+        ]),
+    ]);
+}
